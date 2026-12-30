@@ -258,3 +258,110 @@ Use the same evidence standard for each additional function: trace the applicati
 |---|---|---|
 | Water pump | Toggle | `03000B0003296464040000010000000000000000` |
 | Awning light | Toggle | `03000B0006296464040000010000000000000000` |\n| System power | Toggle | `03000B0004296464040400010000000000000000` |
+
+
+## 11. Lighting page status decoding (30 December 2026)
+
+The Lighting page on the user's Swift Command system contains exactly four controls:
+
+1. Entry light (ON/OFF)
+2. Awning light (ON/OFF)
+3. Dimmer 1 (level and ON/OFF)
+4. Dimmer 2 (level and ON/OFF)
+
+No separate interior-lights control is present on this page.
+
+### Dimmer levels — CAN-ID 0x33
+
+**Level mapping: confirmed by changing one slider at a time.**
+
+The controller returns a 20-byte response beginning with `04 00 33 00`. The two level bytes are:
+
+| Zero-based byte offset | Meaning | Evidence |
+|---:|---|---|
+| 6 | Dimmer 1 percentage | Dimmer 1 was set to 40%; response contained `28` (hex 40 decimal). |
+| 7 | Dimmer 2 percentage | Dimmer 2 was then set to 45% while Dimmer 1 remained at 40%; response contained `2D` (hex 45 decimal). |
+
+Example response:
+
+```text
+04 00 33 00 00 00 28 2D 00 00 00 00 4D 4E 4F 50 51 52 53 54
+```
+
+This reports Dimmer 1 = 40% and Dimmer 2 = 45%.
+
+### Dimmer ON/OFF fields — CAN-ID 0x33
+
+During a separate test, the user toggled Dimmer 1 ON/OFF and then Dimmer 2 ON/OFF without changing either percentage.
+
+Observed response examples:
+
+```text
+04 00 33 00 01 00 28 2D 00 00 00 00 4D 4E 4F 50 51 52 53 54
+04 00 33 00 00 01 28 2D 00 00 00 00 4D 4E 4F 50 51 52 53 54
+```
+
+The observed changes correlate as follows:
+
+| Zero-based byte offset | Candidate meaning | Evidence status |
+|---:|---|---|
+| 4 | Dimmer 1 ON/OFF | Correlated with the Dimmer 1 ON/OFF toggles in the test sequence. |
+| 5 | Dimmer 2 ON/OFF | Correlated with the Dimmer 2 ON/OFF toggles in the test sequence. |
+
+The percentage fields (offsets 6 and 7) remained `28` and `2D` while the dimmers were switched ON/OFF. Treat the ON/OFF byte assignments as strongly correlated observations pending a further isolated status read if required.
+
+### Entry light — CAN-ID 0x84
+
+During a test in which the user confirmed that only the entry light was toggled, notifications with CAN-ID `0x84` were observed:
+
+```text
+04 00 84 00 00 83 14 00 00 00 63 01 4D 4E 4F 50 51 52 53 54
+04 00 84 00 01 83 10 00 00 00 63 00 4D 4E 4F 50 51 52 53 54
+04 00 84 00 01 83 14 00 00 00 63 01 4D 4E 4F 50 51 52 53 54
+04 00 84 00 00 82 0F 00 00 00 63 00 4D 4E 4F 50 51 52 53 54
+```
+
+Byte offset 4 changed between `00` and `01` during the isolated entry-light toggling sequence. This is the current candidate entry-light ON/OFF field. Other fields in these responses also changed and have not been assigned meanings.
+
+**Status: candidate identified from an isolated physical test; byte meaning not yet independently confirmed.**
+
+### Awning light — CAN-ID 0x32 candidate
+
+During the system-off/system-on comparison and subsequent awning-light toggling, CAN-ID `0x32` responses were observed.
+
+System-off example:
+
+```text
+04 00 32 00 00 00 00 00 00 00 00 00 4D 4E 4F 50 51 52 53 54
+```
+
+System-on example:
+
+```text
+04 00 32 00 00 00 01 00 00 00 00 01 4D 4E 4F 50 51 52 53 54
+```
+
+During the awning test, the response was repeatedly seen with offset 7 changing between `00` and `01`, while the system remained on. This makes CAN-ID `0x32`, byte offset 7 the current awning-light status candidate. Byte offset 6 and offset 11 also differed between the system-off and system-on observations, so they must not be mistaken for the awning state.
+
+**Status: candidate identified from the toggle sequence; further isolated confirmation is still desirable.**
+
+### Current lighting-page map
+
+| Lighting control | CAN-ID | Byte offset | Current interpretation | Status |
+|---|---:|---:|---|---|
+| Entry light ON/OFF | `0x84` | 4 | `00` / `01` | Candidate from isolated toggle test |
+| Awning light ON/OFF | `0x32` | 7 | `00` / `01` | Candidate from toggle test |
+| Dimmer 1 ON/OFF | `0x33` | 4 | `00` / `01` | Correlated with isolated dimmer sequence |
+| Dimmer 2 ON/OFF | `0x33` | 5 | `00` / `01` | Correlated with isolated dimmer sequence |
+| Dimmer 1 level | `0x33` | 6 | 0–100 percentage (observed 40) | Confirmed |
+| Dimmer 2 level | `0x33` | 7 | 0–100 percentage (observed 45) | Confirmed |
+
+All byte offsets in this section are zero-based, counting the first byte of the 20-byte notification as offset 0.
+
+### Evidence and cautions
+
+- The dimmer percentage mapping is directly confirmed by the two independently selected slider values.
+- The ON/OFF fields are based on observed response changes during the user's isolated control tests; retain their candidate/correlation status rather than treating them as fully decoded protocol semantics.
+- CAN-ID `0x32` also changed between system-off and system-on conditions. Do not use its byte 6 or byte 11 as awning state without separating system power.
+- The generic ASCII `A`–`T` notification continues to appear between status responses. It is not a useful state-specific acknowledgement.
+- Do not transmit toggle commands merely to read state. The read/status responses are the evidence source; all previously documented output commands remain toggles.
