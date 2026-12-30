@@ -10,10 +10,11 @@
 
 The Sargent EC635 Bluetooth interface accepts raw binary commands over a Nordic UART Service (NUS) characteristic.
 
-Two CAN-ID-11 toggle commands are now physically verified:
+Three CAN-ID-11 toggle commands are now physically verified:
 
 - Awning-light toggle: command value `06`.
 - Water-pump toggle: command value `03`.
+- System power toggle: command value `04`.
 
 Each command was tested against the installed system. In both cases, the first transmission switched the relevant output ON and the second transmission switched it OFF.
 
@@ -108,7 +109,47 @@ The reported test times were 10:21:34.051 (ON) and 10:21:27.750 (OFF); the times
 
 The A–T notification is recorded as observed receive data only. It does not distinguish ON from OFF and is not established as a state-specific acknowledgement.
 
-## 5. Received data observed during the awning-light test
+## 5. Confirmed command: system power toggle
+
+**Verification status: physically tested and working.**
+
+### Raw HEX
+
+No spaces:
+
+```text
+03000B0004296464040400010000000000000000
+```
+
+Spaced representation:
+
+```text
+03 00 0B 00 04 29 64 64 04 04 00 01 00 00 00 00 00 00 00 00
+```
+
+Length: **20 bytes**.
+
+### Physical test record
+
+The user tested the command directly through the NUS RX characteristic:
+
+| Time | Transmission | Observed physical result |
+|---|---|---|
+| 10:34:18.794 | System power toggle | System switched ON |
+| 10:34:36.327 | Awning-light toggle (separate confirmed command) | Awning-light test |
+| 10:35:03.007 | System power toggle | System switched OFF |
+
+The controller returned the same generic notification after each write:
+
+```text
+41 42 43 44 45 46 47 48 49 4A 4B 4C 4D 4E 4F 50 51 52 53 54
+```
+
+**Conclusion:** The system power packet is a physically confirmed toggle. It is not a dedicated ON command or OFF command. Sending it again reverses the state. Software must establish the current system power state before deciding whether to transmit it; blind retries are unsafe.
+
+The A–T notification is recorded as observed receive data only. It does not distinguish ON from OFF and is not established as a state-specific acknowledgement.
+
+## 6. Received data observed during the awning-light test
 
 The following 20-byte sequence was reported after the awning-light transmissions:
 
@@ -165,7 +206,7 @@ Reverse engineering of the Swift Command application identified two awning-light
 
 The observed PSU serial is 41 (`0x29`), which selects the CAN-ID-11 route. The value `501` is an internal application queue/dispatcher selector; it is **not** transmitted as byte `F5`. The captured BLE write contains `06` at byte offset 4.
 
-The water-pump command value `03` is now independently confirmed by the user's physical ON/OFF test. The precise managed-code method-to-packet mapping should still be treated as a separate reverse-engineering task unless the method body is fully traced.
+The system power command value `04` is now independently confirmed by the user's physical OFF-to-ON and ON-to-OFF test. The water-pump command value `03` is now independently confirmed by the user's physical ON/OFF test. The precise managed-code method-to-packet mapping should still be treated as a separate reverse-engineering task unless the method body is fully traced.
 
 ## 7. BLE service usage
 
@@ -202,7 +243,7 @@ Use raw HEX/binary mode. Sending the characters as ordinary text would transmit 
 | Second pump command switches pump OFF | Physically confirmed |
 | Both commands use CAN-ID-11 header | Captured |
 | Packet uses CAN-ID-11 path for PSU serial 41 | Supported by application analysis and capture |
-| Meaning of every payload byte | Not fully established |
+| System power 20-byte command | Captured and physically tested |\n| First system power command switches system ON | Physically confirmed |\n| Second system power command switches system OFF | Physically confirmed |\n| Meaning of every payload byte | Not fully established |
 | A–T receive sequence is a state-specific acknowledgement | Not established |
 
 ---
@@ -216,4 +257,4 @@ Use the same evidence standard for each additional function: trace the applicati
 | Function | Operation | Raw HEX |
 |---|---|---|
 | Water pump | Toggle | `03000B0003296464040000010000000000000000` |
-| Awning light | Toggle | `03000B0006296464040000010000000000000000` |
+| Awning light | Toggle | `03000B0006296464040000010000000000000000` |\n| System power | Toggle | `03000B0004296464040400010000000000000000` |
