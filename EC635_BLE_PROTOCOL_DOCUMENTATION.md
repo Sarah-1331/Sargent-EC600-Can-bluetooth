@@ -478,3 +478,223 @@ The response's mode byte was `01`, confirming that the Sargent controller's repo
 
 **Safety:** Do not use the generic A–T notification as confirmation of fridge state. Read CAN-ID `0x8C` after a write and inspect the returned mode/settings. Only send a write when the intended mode, setting and frame-heater values are known. Error code 10 observed after the test remains unexplained.
 
+## 13. Decrypted Swift Command script command catalogue
+
+**Source scope:** decrypted Swift Command 8.9.4 JavaScript, principally:
+- `decrypted_scripts/ble_test_andy.js`
+- `decrypted_scripts/ble_data_update.js`
+- `decrypted_scripts/water_page.js`
+- `decrypted_scripts/power.js`
+- `decrypted_scripts/dometicFridge.js`
+- `decrypted_scripts/dometicAirCon.js`
+- `decrypted_scripts/RemoteApp/RemoteAppControls.js`
+- `decrypted_scripts/RemoteApp/RemoteAppButtons.js`
+- `decrypted_scripts/RemoteApp/RemoteDataUpdate.js`
+- `decrypted_scripts/RemoteApp/RemoteAppTimers.js`
+
+This is a catalogue of command identifiers and packet structures present in the source. **Source-derived does not mean physically tested.** Only the three toggle vectors in sections 3–5 and the fridge Auto write in section 12 have the physical verification recorded in this document. All other entries below remain source-derived until tested against the actual EC635 installation.
+
+### 13.1 BLE message envelope
+
+The JavaScript defines 20-byte messages and these message-type values:
+
+| Byte 0 | Source constant | Purpose |
+|---:|---|---|
+| `02` | `BT_CMD_GET` | Request/read a CAN data item |
+| `03` | `BT_CMD_RET` | Write/update a CAN data item or issue a CAN-ID-11 switch action |
+| `04` | `BT_CMD_RESPONSE` | Response from the controller |
+
+Normal CAN read request construction:
+
+```text
+02 00 [CAN_ID_LOW] [CAN_ID_HIGH] 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+For the CAN IDs listed below (all less than 256), the low byte is the listed ID and the high byte is `00`. Thus a normal read of CAN-ID `0x8C` is `02008C0000000000000000000000000000000000`.
+
+The special heating-table read function uses byte 1 and byte 4 as additional selectors:
+
+```text
+02 [SELECTOR] [CAN_ID_LOW] [CAN_ID_HIGH] [DAY] 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+The source comments define selector 1 as the heating-table request mode; the day field selects the requested day (0–7 in the calling code). This is a different request layout from the normal CAN read.
+
+### 13.2 CAN-ID-11 switch/action commands
+
+The source defines CAN-ID 11 as `commands_or_data_to_PSU`. Its 20-byte write structure is:
+
+```text
+03 00 0B 00 [ACTION] [PSU_SERIAL] [DIMMER1_LEVEL] [DIMMER2_LEVEL] [AC_LIMIT] [BOOST_HEAT] [BOOST_WATER] [BOOST_TIME] 00 00 00 00 00 00 00 00
+```
+
+The source's action constants are:
+
+| Action byte (decimal) | Hex | Source name / function |
+|---:|---:|---|
+| 0 | `00` | Update levels/parameters (`ID11PressLevels`) |
+| 1 | `01` | Spare (`ID11pressSpare`) |
+| 2 | `02` | Battery select |
+| 3 | `03` | Water pump ON/OFF toggle |
+| 4 | `04` | System power ON/OFF toggle |
+| 5 | `05` | Cabin lights ON/OFF toggle |
+| 6 | `06` | Awning lights ON/OFF toggle |
+| 7 | `07` | Tank fill / tank heater ON/OFF toggle |
+| 8 | `08` | Entry light ON/OFF toggle |
+| 9 | `09` | Dimmer 1 ON/OFF toggle |
+| 10 | `0A` | Dimmer 2 ON/OFF toggle |
+| 11 | `0B` | Both dimmers ON/OFF toggle |
+| 100 | `64` | Bluetooth pairing ON/OFF |
+| 101 | `65` | Save settings |
+| 102 | `66` | Reset settings |
+| 103 | `67` | Calibrate ammeter |
+| 104 | `68` | Bluetooth delete |
+| 105 | `69` | Alde 3020 set time |
+| 106 | `6A` | Send heater times |
+| 107 | `6B` | Send bulk data / request bulk update |
+| 108 | `6C` | Heating boost ON/OFF |
+
+These names and numeric values are directly declared in `ble_test_andy.js`. The app's page scripts call several of these actions, including pump, power, tank fill/heater, lighting, dimmers, bulk refresh and heating boost. **The table is not a claim that every action is supported by, or safe to operate on, this particular vehicle.** Only action bytes `03`, `04` and `06` have the physical toggle verification recorded above. Action `00` is a parameter update, not an ON/OFF toggle.
+
+### 13.3 Status/read CAN IDs declared by the source
+
+The source declares the following read-only status/data channels:
+
+| Decimal ID | Hex ID | Source identifier / purpose |
+|---:|---:|---|
+| 50 | `0x32` | PSU status 1 |
+| 51 | `0x33` | PSU status 2 |
+| 52 | `0x34` | PSU status 3 |
+| 53 | `0x35` | PSU status 4 |
+| 90 | `0x5A` | Warnings 1 |
+| 91 | `0x5B` | Warnings 2 |
+| 131 | `0x83` | Levels 2 |
+| 132 | `0x84` | Levels 3 |
+| 216 | `0xD8` | AL-KO ATC status |
+| 134 | `0x86` | Current options/settings 1 (source labels read-only / not app controlled) |
+| 135 | `0x87` | Current options/settings 2 |
+| 133 | `0x85` | Current options/settings 3 |
+| 140 | `0x8C` | Current options/settings 4 — fridge |
+| 142 | `0x8E` | Dometic air-conditioning status |
+| 136 | `0x88` | Current heating on-times |
+| 137 | `0x89` | Current heating target room temperature |
+| 138 | `0x8A` | Current heating target water temperature |
+
+The script also defines corresponding settings-write IDs:
+
+| Decimal ID | Hex ID | Source name | Payload fields populated by source |
+|---:|---:|---|---|
+| 174 | `0xAE` | Change options/settings 1 | step automation, step time, awning-light automation, awning time, solar destination, charging mode, LED PWM, vehicle type |
+| 175 | `0xAF` | Change options/settings 2 | key beep, backlight time, water alarm, LED dim time, tank heaters fitted, trigger mode, heating mode, tank configuration |
+| 173 | `0xAD` | Change options/settings 3 | electric, gas, heat type, cool type, fridge type, ATC type, en-route option, Mod1 |
+| 180 | `0xB4` | Change options/settings 4 | fridge mode, fridge setting, fridge frame-heater flag |
+| 182 | `0xB6` | Change Dometic air-conditioning settings | AC mode, AC lighting, reserved byte, fan speed, target temperature, iFeel temperature, reserved bytes |
+
+For these settings writes, the common envelope is `03 00 [ID_LOW] [ID_HIGH]`, followed by the listed fields in the order shown, then zero padding to 20 bytes. The exact fridge write is separately recorded and tested in section 12. The other settings writes are source-derived, not physically tested here.
+
+### 13.4 Heating data read/write channels
+
+The source declares these heating data pairs:
+
+| Read ID | Read hex | Write ID | Write hex | Purpose |
+|---:|---:|---:|---:|---|
+| 136 | `0x88` | 176 | `0xB0` | Heating on-times / timer schedule |
+| 137 | `0x89` | 177 | `0xB1` | Heating target room-temperature schedule |
+| 138 | `0x8A` | 178 | `0xB2` | Heating target water-temperature schedule |
+
+Heating reads use the special request layout described in section 13.1, carrying the selector and day value. The source's heating write routine sends a sequence of up to three prepared 20-byte buffers (`temporarySendBuffer1`, `temporarySendBuffer2`, `temporarySendBuffer3`) and waits for acknowledgements between transmissions. The full dynamic schedule-buffer construction is not established by the generic write routine alone, so this document does not invent a universal byte template for those three schedule writes.
+
+The RemoteApp source also contains two hard-coded special writes described in comments as being used to turn off the legacy Truma heater function:
+- CAN-ID `0xB1` with payload bytes 4–11: `00 04 04 04 04 00 00 00`.
+- CAN-ID `0xB2` with payload bytes 4–11: `00 00 00 00 00 00 00 00`.
+
+These are source-code special cases for the legacy Swift Command heating integration. They are **not** commands for the user's separate Truma iNet X installation and must not be repurposed as iNet X commands.
+
+### 13.5 Settings field definitions recovered from source
+
+**Options/settings 1 — CAN-ID 0x86 read, CAN-ID 0xAE write**
+
+| Field order / byte 4–11 | Source variable | Meaning |
+|---:|---|---|
+| 4 | `stepAuto` | Step automation: 0 none, 1 lock, 2 unlock, 3 both |
+| 5 | `stepTime` | Step run time; source comment gives range 0–50 |
+| 6 | `awnLightAutomation` | Awning-light automation: 0 none, 1 lock, 2 unlock, 3 both |
+| 7 | `awnTime` | Awning-light time setting |
+| 8 | `solarTo` | Solar destination: 0 leisure, 1 vehicle, 2 smart |
+| 9 | `charging` | Charging mode: 0 normal, 1 smart |
+| 10 | `ledPwm` | LED PWM: 0 low, 1 normal, 2 high |
+| 11 | `vehicleType` | 0 caravan, 1 motorhome, 2 unknown/no data |
+
+The original source comments mark settings 1 as not app-controlled/read-only in the standard app, although the RemoteApp code includes a write builder.
+
+**Options/settings 2 — CAN-ID 0x87 read, CAN-ID 0xAF write**
+
+| Field order / byte 4–11 | Source variable | Meaning |
+|---:|---|---|
+| 4 | `keyBeep` | 0 off, 1 on |
+| 5 | `backLightTime` | Backlight time setting |
+| 6 | `WAlarm` | Water-level alarm: 0 off, 1 on |
+| 7 | `LEDDim` | Control-panel LED dim-out time |
+| 8 | `THeaters` | Motorhome tank heaters fitted: 0 no, 1 yes |
+| 9 | `trigMode` | Trigger mode: 0 alarm, 1 engine |
+| 10 | `heatingMode` | 0 manual, 1 timer, 2 remote |
+| 11 | `tanks` | 0 none, 1 fresh, 2 waste, 3 both |
+
+**Options/settings 3 — CAN-ID 0x85 read, CAN-ID 0xAD write**
+
+| Field order / byte 4–11 | Source variable | Meaning |
+|---:|---|---|
+| 4 | `Electric` | Electric heating power: 0 off, 1 1 kW, 2 2 kW, 3 3 kW |
+| 5 | `Gas` | Gas: 0 off, 1 on/use gas |
+| 6 | `Heat` | Heat type: 0 none, 1 Alde, 2 Truma 1 |
+| 7 | `Cool` | Cooling type: 0 none, 1 Truma 2, 2 Truma 3 |
+| 8 | `Fridge` | Fridge type: 0 none, 1 Dometic, 2 Thetford |
+| 9 | `ATC` | ATC type: 0 none, 1 AL-KO 1, 2 AL-KO 2 |
+| 10 | `Enroute` | En-route option |
+| 11 | `Mod1` | Mod1 option |
+
+These are generic equipment/configuration fields supported by the app. They do not prove that the corresponding equipment is installed in this vehicle.
+
+**Options/settings 4 — fridge:** see section 12 for the complete field map, read request and physically tested Auto command.
+
+**Dometic air-conditioning settings — CAN-ID 0x8E read, CAN-ID 0xB6 write**
+
+| Field order / byte | Source variable | Meaning |
+|---:|---|---|
+| 4 | `dometicACMode` | AC operating mode |
+| 5 | `dometicACLighting` | AC lighting |
+| 6 | reserved | Zero |
+| 7 | `dometicACFanspeed` | Fan speed |
+| 8 | `dometicACTargetTemp` | Target temperature |
+| 9 | `dometicACiFeelTemp` | iFeel temperature |
+| 10–11 | reserved | Zero |
+
+The user's air-conditioning equipment is connected to Truma iNet X, not the Sargent system. This Dometic command family is documented because it exists in the decrypted app source, **not** because it is applicable to or tested on the user's air-conditioning installation.
+
+### 13.6 Other source-defined BLE procedures
+
+- **Bulk refresh:** action byte `0x6B` on CAN-ID 11 is used by the app to request/update bulk PSU data. The source uses this when loading pages and refreshing status. It is not the same as an ordinary `BT_CMD_GET` request for one CAN ID.
+- **Power page parameter update:** action byte `0x00` sends current dimmer levels, AC limit and heating-boost parameters in the CAN-ID-11 payload. The power page uses it for AC limit changes; the source also uses it as a parameter-update stage in heating boost.
+- **Heating boost:** action byte `0x6C` is the heating-boost switch action. The app sequences parameter updates and status refreshes around it.
+- **Lighting and water page actions:** the source calls CAN-ID-11 action values for cabin lights, awning lights, tank fill/heaters, entry light, dimmer 1, dimmer 2 and both dimmers. Their presence in source is documented above; do not infer a physical result until tested.
+- **Battery selection:** action byte `0x02` is labelled battery select in the source. The source does not, by that name alone, define which value selects which battery; do not guess its payload.
+- **Service/settings actions:** action bytes `0x64`–`0x69` cover Bluetooth pairing, save, reset, ammeter calibration, Bluetooth delete and Alde 3020 time. These are listed for completeness only. They are not routine control commands and should not be tested casually.
+- **Heater-times action:** action byte `0x6A` is labelled send heater times. It is distinct from the CAN-ID `0xB0` schedule-data write sequence.
+- **Acknowledgement and confirmation:** the app uses a generic A–T notification and internal confirmation sequencing. The A–T data does not identify which output changed; read the corresponding status channel where available.
+
+### 13.7 Test and applicability classification
+
+| Command family | Source status | Physical status in this project | Applicability note |
+|---|---|---|---|
+| CAN-ID-11 pump (`03`) | Source-defined | Physically verified ON/OFF toggle | Installed pump |
+| CAN-ID-11 system power (`04`) | Source-defined | Physically verified ON/OFF toggle | System power |
+| CAN-ID-11 awning light (`06`) | Source-defined | Physically verified ON/OFF toggle | Installed lighting |
+| CAN-ID-11 other actions (`00`–`0B`, `64`–`6C`) | Source-defined | Not all physically tested | Test individually; several are service/configuration actions |
+| Fridge status/write (`0x8C`/`0xB4`) | Source-defined | Read tested; Auto write confirmed by subsequent status read | User confirms fridge is Sargent-controlled |
+| Settings 1–3 (`0x86`/`AE`, `0x87`/`AF`, `0x85`/`AD`) | Source-defined | Not physically tested as writes | Generic system configuration |
+| Dometic AC (`0x8E`/`0xB6`) | Source-defined | Not physically tested | Not the user's iNet X air-conditioning |
+| Heating schedules (`0x88`–`0x8A`/`0xB0`–`0xB2`) | Source-defined | Not physically tested | Legacy Swift Command heating support; not the user's iNet X heater |
+| Warnings, levels, PSU status and ATC reads | Source-defined | Some IDs observed in earlier BLE captures; not every field decoded | Read/status channels, not output commands |
+
+**Important implementation rule:** do not send every source-defined action as an experiment. Several actions can alter configuration, erase pairings, reset settings, calibrate hardware or control equipment that may not be fitted. Treat this catalogue as a reverse-engineering reference. Promote a command to “physically verified” only after a controlled test records the exact transmitted 20-byte value, returned data and observed physical result.
+
