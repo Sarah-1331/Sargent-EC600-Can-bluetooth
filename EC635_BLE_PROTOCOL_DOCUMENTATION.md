@@ -365,3 +365,116 @@ All byte offsets in this section are zero-based, counting the first byte of the 
 - CAN-ID `0x32` also changed between system-off and system-on conditions. Do not use its byte 6 or byte 11 as awning state without separating system power.
 - The generic ASCII `A`–`T` notification continues to appear between status responses. It is not a useful state-specific acknowledgement.
 - Do not transmit toggle commands merely to read state. The read/status responses are the evidence source; all previously documented output commands remain toggles.
+
+## 12. Fridge control and status — source-derived and tested (30 December 2026)
+
+The decrypted Swift Command 8.9.4 JavaScript identifies the fridge status channel as CAN-ID `0x8C` (decimal 140) and the fridge settings write channel as CAN-ID `0xB4` (decimal 180).
+
+The user has confirmed that the fridge is controlled by the Sargent system. This section therefore documents the Sargent fridge interface; it does not apply the Sargent Dometic air-conditioning or heating channels to the user's separate Truma iNet X equipment.
+
+### Read current fridge status
+
+**Source-derived and successfully tested through LightBlue.**
+
+Raw HEX request:
+
+```text
+02008C0000000000000000000000000000000000
+```
+
+The request is a 20-byte read request for CAN-ID `0x8C`. The observed response begins `04 00 8C 00`.
+
+### Fridge status response fields
+
+The source function `read_options4_from_PSU()` assigns the eight data bytes as follows (zero-based offsets in the CAN payload, corresponding to full notification byte offsets 4–11):
+
+| Full notification offset | Source variable | Meaning / values |
+|---:|---|---|
+| 4 | `fridgeMode` | 0 Off, 1 Auto, 2 Gas, 3 12V, 4 230V |
+| 5 | `fridgeSetting` | 0–4; setting scale from minimum to maximum, with 2 = Mid |
+| 6 | `fridgeFHeater` | 0 Off, 1 On (motorhome only) |
+| 7 | `fridgeTemp` | 0 Too cold, 1 Cold (--), 2 Cold (-), 3 Optimal, 4 Warm (+), 5 Warm (++), 6 Too hot |
+| 8 | `fridgeManual` | 0 No, 1 Manual mode |
+| 9 | `fridgeDoorLB` | Low byte of 16-bit door counter/value |
+| 10 | `fridgeDoorHB` | High byte of 16-bit door counter/value |
+| 11 | `fridgeError` | 0 OK; 1–53 error codes |
+
+The source stores the two door bytes separately; their exact interpretation and byte order have not yet been independently established.
+
+### Observed fridge status before and after ON command
+
+Before the test, the read response was:
+
+```text
+04008C000002000600FF1B004D4E4F5051525354
+```
+
+After the ON command, the read response was:
+
+```text
+04008C000102000600FF1B0A4D4E4F5051525354
+```
+
+The mode field changed from `00` (Off) to `01` (Auto). The setting remained `02` (Mid), frame heater remained off, and temperature indication remained `06` (Too hot). The error field changed from `00` to `0A` (decimal 10). The meaning of error 10 is not yet established; do not assume it is harmless or that the ON command caused it. It needs separate investigation.
+
+### Fridge settings write format
+
+**Derived directly from `write_options4_from_PSU()` in `decrypted_scripts/ble_data_update.js`.**
+
+The source constructs the 20-byte message as:
+
+| Full message byte | Value |
+|---:|---|
+| 0 | `03` — write command |
+| 1 | `00` |
+| 2–3 | `B4 00` — CAN-ID 0xB4, little-endian |
+| 4 | `fridgeMode` |
+| 5 | `fridgeSetting` |
+| 6 | `fridgeFHeater` |
+| 7–19 | `00` — zero-filled |
+
+Template:
+
+```text
+03 00 B4 00 [MODE] [SETTING] [FRAME_HEATER] 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+This format is source-derived. The individual settings fields are populated from the application's current fridge variables before it sends the write.
+
+### Fridge ON command — physically tested
+
+The following command was sent through LightBlue on 30 December 2026 at approximately 15:00:
+
+```text
+0300B40001020000000000000000000000000000
+```
+
+Field values:
+- Mode `01` = Auto
+- Setting `02` = Mid (unchanged from the previously read value)
+- Frame heater `00` = Off
+
+The controller returned the generic A–T notification:
+
+```text
+4142434445464748494A4B4C4D4E4F5051525354
+```
+
+That notification alone is not proof of the fridge state. A subsequent explicit read of CAN-ID `0x8C` returned:
+
+```text
+04008C000102000600FF1B0A4D4E4F5051525354
+```
+
+The response's mode byte was `01`, confirming that the Sargent controller's reported fridge mode changed from Off to Auto. This verifies the command write and the resulting reported mode. It does not independently prove compressor ignition/cooling operation.
+
+### Fridge command evidence table
+
+| Operation | Raw HEX | Evidence status |
+|---|---|---|
+| Read fridge status (CAN-ID 0x8C) | `02008C0000000000000000000000000000000000` | Source-derived and successfully tested; matching response received |
+| Set fridge to Auto, retain setting 2/Mid and frame heater Off (CAN-ID 0xB4) | `0300B40001020000000000000000000000000000` | Sent successfully; subsequent status read reported mode 1 (Auto) |
+| General fridge write template (CAN-ID 0xB4) | `0300B400[MODE][SETTING][FRAME_HEATER]000000000000000000000000` | Source-derived; other combinations not yet physically tested |
+
+**Safety:** Do not use the generic A–T notification as confirmation of fridge state. Read CAN-ID `0x8C` after a write and inspect the returned mode/settings. Only send a write when the intended mode, setting and frame-heater values are known. Error code 10 observed after the test remains unexplained.
+
