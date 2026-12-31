@@ -698,3 +698,146 @@ The user's air-conditioning equipment is connected to Truma iNet X, not the Sarg
 
 **Important implementation rule:** do not send every source-defined action as an experiment. Several actions can alter configuration, erase pairings, reset settings, calibrate hardware or control equipment that may not be fitted. Treat this catalogue as a reverse-engineering reference. Promote a command to “physically verified” only after a controlled test records the exact transmitted 20-byte value, returned data and observed physical result.
 
+
+## 14. CAN-bus command catalogue and direct-CAN test vectors (31 December 2026)
+
+This section translates the source-defined BLE/CAN commands into the 8-byte CAN payload format used by the ESP32 CAN sniffer/transmitter. The BLE transport header `03 00 0B 00` is **not** included in a direct CAN transmission.
+
+### 14.1 Direct CAN format
+
+For the CAN-ID-11 switch family:
+
+| ESP32 field | Value |
+|---|---|
+| Identifier | `0B` |
+| Identifier format | Standard 11-bit |
+| DLC | `8` |
+| Data | Eight bytes shown in the tables below |
+
+The common source-derived payload is:
+
+```text
+[ACTION] [PSU_SERIAL] [DIM1] [DIM2] [AC_LIMIT] [BOOST_HEAT] [BOOST_WATER] [BOOST_TIME]
+```
+
+The common example values used in the observed pump/awning/pairing packets are `29 64 64 04 00 00 01`. These are the values observed for this installation; fields other than the action byte are not universal constants and must be checked against live unit values before re-use.
+
+### 14.2 Direct-CAN commands tested on the installed system
+
+| Function | CAN data (DLC 8) | Verification |
+|---|---|---|
+| System power toggle | `04 29 64 64 04 00 01 00` | **Direct CAN physically tested; working** |
+| Awning-light toggle | `06 29 64 64 04 00 00 01` | **User reports working** |
+| Bluetooth pairing ON/OFF | `64 29 64 64 04 00 00 01` | **Direct CAN physically tested; pairing succeeded** |
+
+All three use CAN identifier `0B`, Standard 11-bit, DLC 8. These are toggles/actions, not idempotent ON commands. Do not retransmit blindly.
+
+The system-power direct-CAN vector above is the exact successful ESP32 test vector. It differs in the trailing parameter bytes from the 20-byte BLE packet documented in section 5. Preserve both records; do not substitute one representation for the other.
+
+### 14.3 Source-defined CAN-ID-11 action catalogue
+
+The decrypted application defines the following action values for CAN-ID `0x0B`. For actions where a common payload example is meaningful, the table gives the candidate direct-CAN data using the observed installation values. **Only the entries explicitly marked tested have been verified by direct CAN transmission.**
+
+| Action | Source label / function | Candidate direct-CAN data (DLC 8) | Evidence / caution |
+|---:|---|---|---|
+| `00` | Update levels/parameters | `00 29 64 64 04 00 00 01` | Source-defined; not validated as a standalone direct-CAN command. Parameter update, not a switch. |
+| `01` | Spare | — | Source slot; no useful command meaning established. Do not test. |
+| `02` | Battery select | `02 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested. Selector direction/state must be observed. |
+| `03` | Water-pump toggle | `03 29 64 64 04 00 00 01` | BLE command physically tested; direct-CAN transmission not yet confirmed in the available test record. |
+| `04` | System-power toggle | `04 29 64 64 04 00 01 00` | **Direct CAN physically tested; working.** |
+| `05` | Cabin-lights toggle | `05 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested. |
+| `06` | Awning-lights toggle | `06 29 64 64 04 00 00 01` | **User reports working.** |
+| `07` | Tank fill / tank heater toggle | `07 29 64 64 04 00 00 01` | Source-defined candidate; vehicle configuration dependent. Do not test until the fitted function is positively identified. |
+| `08` | Entry-light toggle | `08 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested. |
+| `09` | Dimmer 1 toggle | `09 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested as a direct-CAN write. |
+| `0A` | Dimmer 2 toggle | `0A 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested as a direct-CAN write. |
+| `0B` | Both dimmers toggle | `0B 29 64 64 04 00 00 01` | Source-defined candidate; not physically tested. |
+| `64` | Bluetooth pairing ON/OFF | `64 29 64 64 04 00 00 01` | **Direct CAN physically tested; pairing succeeded.** |
+| `65` | Save settings | `65 29 64 64 04 00 00 01` | Source-defined service action; not tested. Do not send casually. |
+| `66` | Reset settings | `66 29 64 64 04 00 00 01` | Source-defined service action; potentially destructive. **Do not test without a defined recovery plan.** |
+| `67` | Calibrate ammeter | `67 29 64 64 04 00 00 01` | Source-defined calibration action; not tested. Do not test without the correct calibration procedure. |
+| `68` | Bluetooth delete | `68 29 64 64 04 00 00 01` | Source-defined; **untested and potentially deletes existing Bluetooth pairings**. Do not send unless intentionally clearing pairings. |
+| `69` | Alde 3020 set time | — | Source-defined; requires time payload/sequence not established. Do not send a guessed frame. |
+| `6A` | Send heater times | — | Source-defined data-transfer action; timer payload/sequence not established. |
+| `6B` | Send bulk data / request bulk update | `6B 29 64 64 04 00 00 01` | Seen in BLE capture and identified in source. Direct-CAN effect not independently verified; expect status refresh, not an appliance toggle. |
+| `6C` | Heating boost ON/OFF | — | Source-defined; exact live boost parameters must be decoded first. Do not guess. |
+
+**Important:** the candidate payloads above are engineering test vectors, not proof that every action accepts the same parameter bytes. The source routes these actions through a shared writer, but some functions require dynamic values or additional sequencing. Do not transmit the rows marked “do not test” or rows with missing payloads.
+
+### 14.4 Bluetooth pairing and delete
+
+Bluetooth pairing action `0x64` was sent directly over CAN using:
+
+```text
+CAN ID: 0B
+Format: Standard 11-bit
+DLC: 8
+Data: 64 29 64 64 04 00 00 01
+```
+
+The user confirmed that pairing succeeded. This promotes action `0x64` from source-derived to **direct-CAN physically verified**.
+
+Bluetooth delete is source-defined as action `0x68`, but has not been tested. The candidate vector is:
+
+```text
+CAN ID: 0B
+Format: Standard 11-bit
+DLC: 8
+Data: 68 29 64 64 04 00 00 01
+```
+
+This action may remove existing pairings. It is documented for completeness only; do not transmit unless the explicit intention is to clear pairings and the system can be paired again afterwards.
+
+### 14.5 Fridge direct-CAN equivalent — candidate only
+
+The source-defined fridge settings write uses CAN-ID `0xB4`. The BLE packet tested for Auto mode / Mid setting / frame heater Off was:
+
+```text
+03 00 B4 00 01 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Removing the four-byte BLE transport header gives this **candidate** direct-CAN frame:
+
+```text
+CAN ID: B4
+Format: Standard 11-bit
+DLC: 8
+Data: 01 02 00 00 00 00 00 00
+```
+
+The fridge setting was confirmed by a subsequent BLE status read, but this 8-byte direct-CAN transmission has **not** been confirmed. Keep it labelled candidate until tested on the CAN bus.
+
+### 14.6 Other source-defined read and write CAN IDs
+
+These IDs are included so the CAN investigation has a consolidated reference. A BLE read request beginning `02 00 [ID low] 00` is a 20-byte BLE transport message; it is not itself an 8-byte direct-CAN payload.
+
+| CAN ID | Direction / function | Evidence status |
+|---:|---|---|
+| `32`–`35` | PSU/system status channels | Read/status IDs observed |
+| `5A`–`5B` | Warning status channels | Source-defined; reads observed |
+| `83`–`87` | Levels, measurements and options/status | Source-defined; reads observed; some fields decoded |
+| `88`–`8A` | Heating on-times and target temperatures | Source-defined status/read channels |
+| `8C` | Fridge status | BLE read tested; status response observed |
+| `8E` | Dometic AC status | Source-defined; not applicable to the user's separate Truma iNet X equipment |
+| `AD` | Options/settings group 3 write | Source-defined; payload not validated |
+| `AE` | Options/settings group 1 write | Source-defined; payload not validated |
+| `AF` | Options/settings group 2 write | Source-defined; payload not validated |
+| `B0`–`B2` | Heating schedule / target temperature writes | Source-defined; multi-message or structured payloads not validated |
+| `B4` | Fridge settings write | BLE write tested; direct-CAN candidate documented above |
+| `B6` | Dometic AC settings write | Source-defined; not applicable to the user's separate Truma iNet X equipment |
+| `D8` | AL-KO ATC status | Source-defined status channel |
+
+Do not construct direct-CAN write frames for `AD`–`B6` by guessing or simply stripping headers unless the complete payload format and required sequence are known.
+
+### 14.7 Evidence status update
+
+| Command | Current evidence |
+|---|---|
+| Power `04` | Direct CAN physically confirmed |
+| Awning `06` | User reports working |
+| Bluetooth pairing `64` | Direct CAN physically confirmed; pairing succeeded |
+| Pump `03` | BLE physically confirmed; direct-CAN confirmation not established in current test record |
+| Fridge `B4` | BLE write and status read confirmed; direct-CAN candidate not tested |
+| Other action bytes | Source-derived; not physically confirmed unless stated above |
+
+Keep source-derived candidates separate from confirmed commands in any future controller UI. A successful CAN transmission or HTTP 200 response is not proof that the Sargent acted; verify the physical result and relevant status response.
