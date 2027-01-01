@@ -841,3 +841,88 @@ Do not construct direct-CAN write frames for `AD`–`B6` by guessing or simply s
 | Other action bytes | Source-derived; not physically confirmed unless stated above |
 
 Keep source-derived candidates separate from confirmed commands in any future controller UI. A successful CAN transmission or HTTP 200 response is not proof that the Sargent acted; verify the physical result and relevant status response.
+
+
+## 15. Dometic refrigerator — Sargent CAN command and status
+
+The Dometic refrigerator is controlled through the Sargent EC635 system. It is separate from the Truma iNet X equipment.
+
+### CAN identifiers
+
+| CAN ID | Direction | Function | Evidence |
+|---:|---|---|---|
+| `0xB4` (180) | Write | Refrigerator operating mode, level/setting and frame-heater setting | BLE write tested; corresponding eight-byte CAN payload identified |
+| `0x8C` (140) | Status | Refrigerator state and status/error fields | Status request and before/after response captured |
+
+### Write command — CAN ID 0xB4
+
+Tested BLE/NUS write:
+
+```text
+03 00 B4 00 01 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Removing the four-byte BLE envelope gives the corresponding CAN data payload:
+
+```text
+01 02 00 00 00 00 00 00
+```
+
+CAN frame representation: Standard 11-bit identifier `0xB4`, DLC 8, data `01 02 00 00 00 00 00 00`.
+
+| Data byte | Tested value | Meaning |
+|---:|---:|---|
+| 0 | `01` | Auto mode |
+| 1 | `02` | Refrigerator level/setting selection |
+| 2 | `00` | Frame heater Off |
+| 3–7 | `00` | Not decoded; zero in this tested command |
+
+Mode values identified in the application: `00` Off, `01` Auto, `02` Gas, `03` 12 V, `04` 230 V. The fridge has Off plus four selectable levels; the tested setting byte was `02`. Preserve the raw value rather than assigning an unverified user-facing level label.
+
+### Status request and captured responses — CAN ID 0x8C
+
+Tested BLE/NUS status request:
+
+```text
+02 00 8C 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+Response before the write:
+
+```text
+04 00 8C 00 00 02 00 06 00 FF 1B 00 4D 4E 4F 50 51 52 53 54
+```
+
+Response after the write:
+
+```text
+04 00 8C 00 01 02 00 06 00 FF 1B 0A 4D 4E 4F 50 51 52 53 54
+```
+
+Removing the four-byte BLE envelope gives the eight-byte status data:
+
+- Before: `00 02 00 06 00 FF 1B 00`
+- After: `01 02 00 06 00 FF 1B 0A`
+
+CAN frame representation: Standard 11-bit identifier `0x8C`, DLC 8.
+
+| Status data byte | Before | After | Interpretation |
+|---:|---:|---:|---|
+| 0 | `00` | `01` | Mode changed Off → Auto |
+| 1 | `02` | `02` | Level/setting unchanged |
+| 2 | `00` | `00` | Frame heater Off |
+| 3 | `06` | `06` | Temperature/status indication; observed during testing as “too hot” |
+| 4 | `00` | `00` | Not decoded |
+| 5 | `FF` | `FF` | Not decoded |
+| 6 | `1B` | `1B` | Not decoded |
+| 7 | `00` | `0A` | Error/status value changed to `0A` (decimal 10); meaning unknown |
+
+The trailing bytes `4D 4E 4F 50 51 52 53 54` were present in both BLE responses. Their meaning is unknown and they are retained as raw capture data.
+
+### Test result and evidence boundary
+
+The user tested the BLE write and confirmed the fridge changed from Off to Auto. The subsequent `0x8C` status response reflected the change. This documents the tested fridge command and response path.
+
+**Important transport distinction:** the 20-byte strings are BLE UART/NUS messages. The CAN identifiers and eight-byte payloads are the corresponding CAN representation after removing the four-byte BLE envelope. The available test record confirms the BLE control/status exchange; it does not independently confirm that the `0xB4` frame was transmitted directly by the ESP32 CAN interface. Keep that direct-CAN test status unverified until separately tested.
+
+The `0A` status/error byte appeared after the successful mode change. Its meaning is unknown; do not assume it is harmless or hide it from diagnostics.
