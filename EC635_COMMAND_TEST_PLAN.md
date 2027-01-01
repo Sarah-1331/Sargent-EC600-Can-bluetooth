@@ -392,3 +392,69 @@ Do not mark this direct-CAN variant confirmed until the ESP32 sends it and the C
 | `D8` | AL-KO ATC status | Source-defined status channel |
 
 The 20-byte BLE read requests documented earlier in this plan are BLE transport messages, not direct 8-byte CAN transmissions. Do not paste a BLE read packet into the ESP32 CAN transmit form.
+
+
+## 11. Dometic refrigerator — tested command and status record
+
+The Dometic fridge is controlled by the Sargent EC635, not the Truma iNet X. Write CAN ID is `0xB4`; status CAN ID is `0x8C`.
+
+### Write command
+
+Tested BLE/NUS write:
+
+```text
+0300B40001020000000000000000000000000000
+```
+
+Corresponding CAN representation: Standard 11-bit ID `B4`, DLC 8, data `01 02 00 00 00 00 00 00`.
+
+| Data byte | Value | Meaning |
+|---:|---:|---|
+| 0 | `01` | Auto mode |
+| 1 | `02` | Fridge level/setting |
+| 2 | `00` | Frame heater Off |
+| 3–7 | `00` | Not decoded; zero in this test |
+
+Application mode mapping: `00` Off, `01` Auto, `02` Gas, `03` 12 V, `04` 230 V. The appliance has Off plus four selectable levels; tested setting byte was `02`.
+
+### Status request and responses
+
+BLE/NUS request:
+
+```text
+02008C0000000000000000000000000000000000
+```
+
+Before:
+
+```text
+04008C000002000600FF1B004D4E4F5051525354
+```
+
+After:
+
+```text
+04008C000102000600FF1B0A4D4E4F5051525354
+```
+
+Corresponding eight-byte CAN status data for Standard 11-bit ID `8C`, DLC 8:
+
+- Before: `00 02 00 06 00 FF 1B 00`
+- After: `01 02 00 06 00 FF 1B 0A`
+
+| Byte | Before | After | Interpretation |
+|---:|---:|---:|---|
+| 0 | `00` | `01` | Off → Auto |
+| 1 | `02` | `02` | Level/setting unchanged |
+| 2 | `00` | `00` | Frame heater Off |
+| 3 | `06` | `06` | Temperature/status indication; observed as “too hot” |
+| 4–6 | `00 FF 1B` | `00 FF 1B` | Not decoded |
+| 7 | `00` | `0A` | Error/status value changed to `0A` (decimal 10); meaning unknown |
+
+Trailing BLE response bytes `4D 4E 4F 50 51 52 53 54` were present in both responses; meaning unknown.
+
+### Result and verification boundary
+
+The user tested the BLE write and confirmed the fridge changed from Off to Auto. The subsequent `0x8C` response confirmed the mode byte changed from `00` to `01`. This verifies the BLE command/status exchange.
+
+The corresponding eight-byte CAN payloads are documented for reference, but a separate ESP32 direct-CAN transmission of `0xB4` is not confirmed by the available test record. Do not label it direct-CAN tested until that test is performed. Keep status byte `0A` visible; its meaning is unknown.
